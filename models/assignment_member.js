@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { installActiveUserGuard } = require("../utils/activeUserGuard");
 
 const AssignmentMemberSchema = mongoose.Schema(
   {
@@ -27,6 +28,9 @@ const AssignmentMemberSchema = mongoose.Schema(
 
 // Prevent same user being added twice to the same assignment
 AssignmentMemberSchema.index({ assignment_id: 1, user_id: 1 }, { unique: true });
+
+// Never add an inactive (deactivated) user to an assignment.
+installActiveUserGuard(AssignmentMemberSchema, { fields: ['user_id'], roots: ['user_id'] });
 
 const AssignmentMember = mongoose.model("AssignmentMember", AssignmentMemberSchema);
 module.exports = AssignmentMember;

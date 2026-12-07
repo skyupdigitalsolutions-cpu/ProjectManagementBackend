@@ -8,6 +8,7 @@
  */
 
 const mongoose = require("mongoose");
+const { installActiveUserGuard } = require("../utils/activeUserGuard");
 
 const ProjectSchema = mongoose.Schema(
   {
@@ -127,6 +128,9 @@ ProjectSchema.pre("save", async function () {
 // Fast lookup
 ProjectSchema.index({ client_id: 1 });
 ProjectSchema.index({ manager_id: 1, status: 1 });
+
+// Never make an inactive (deactivated) user the manager or a team member.
+installActiveUserGuard(ProjectSchema, { fields: ['manager_id', 'team_members'], roots: ['manager_id', 'team_members'] });
 
 const Project = mongoose.model("Project", ProjectSchema);
 module.exports = Project;

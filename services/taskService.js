@@ -244,6 +244,16 @@ async function createTasksFromDbTemplate(project, type, createdByUserId) {
 
   const taskDocs = [];
 
+  // Template tasks can be pinned to a specific employee. If that employee has
+  // since been deactivated, ignore the pin and fall back to role matching.
+  const pinnedIds = (template.tasks || []).map((t) => t.assignedTo).filter(Boolean);
+  const inactivePinned = new Set(
+    pinnedIds.length
+      ? (await User.find({ _id: { $in: pinnedIds }, status: 'inactive' }).select('_id').lean())
+          .map((u) => String(u._id))
+      : []
+  );
+
   for (const t of template.tasks) {
     // Skip if an identically-titled auto task already exists for this project.
     const exists = await Task.exists({
@@ -263,7 +273,7 @@ async function createTasksFromDbTemplate(project, type, createdByUserId) {
     const requiredRole = t.designation || t.department || null;
     let assignedUser = null;
     let assignReason = '';
-    if (t.assignedTo) {
+    if (t.assignedTo && !inactivePinned.has(String(t.assignedTo))) {
       assignedUser = { _id: t.assignedTo };
       assignReason = 'Pre-assigned in template';
     } else {

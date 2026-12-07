@@ -94,12 +94,15 @@ function normalizeDocuments(user) {
 
 const getAllUsers = async (req, res) => {
   try {
-    const { role, department, status, page = 1, limit = 20, search, isFresher } = req.query;
+    const { role, department, status, page = 1, limit = 20, search, isFresher, active } = req.query;
 
     const filter = {};
     if (role)       filter.role       = role;
     if (department) filter.department = department;
     if (status)     filter.status     = status;
+    // active=true → everyone who can be assigned work (active + on-leave),
+    // i.e. excludes deactivated users. Used by all "assign to" dropdowns.
+    else if (active === 'true') filter.status = { $ne: 'inactive' };
     if (isFresher !== undefined && isFresher !== '')
       filter.isFresher = isFresher === 'true';
     if (search) {

@@ -568,7 +568,11 @@ async function _buildCandidatePool(projectId, draft, excludeUserId = null) {
   if (excludeUserId) memberQuery.user_id = { $ne: excludeUserId };
 
   const projectMembers = await ProjectMember.find(memberQuery).populate('user_id');
-  let pool = projectMembers.map((pm) => pm.user_id).filter(Boolean);
+  // memberQuery.status is the MEMBERSHIP status — also drop users whose own
+  // account has been deactivated, so they're never picked as an assignee.
+  let pool = projectMembers
+    .map((pm) => pm.user_id)
+    .filter((u) => u && u.status !== 'inactive');
 
   if (neededRole && pool.length) {
     pool = pool.filter((u) =>

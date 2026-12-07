@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { installActiveUserGuard } = require("../utils/activeUserGuard");
 
 const ProjectMemberSchema = mongoose.Schema(
   {
@@ -33,6 +34,9 @@ const ProjectMemberSchema = mongoose.Schema(
 
 // Prevent same user being added twice to the same project
 ProjectMemberSchema.index({ project_id: 1, user_id: 1 }, { unique: true });
+
+// Never add an inactive (deactivated) user to a project.
+installActiveUserGuard(ProjectMemberSchema, { fields: ['user_id'], roots: ['user_id'] });
 
 const ProjectMember = mongoose.model("ProjectMember", ProjectMemberSchema);
 module.exports = ProjectMember;

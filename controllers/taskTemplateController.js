@@ -14,6 +14,7 @@
  */
 
 const TaskTemplate = require("../models/TaskTemplate");
+const User         = require("../models/users");
 
 // Whitelist + shape the tasks array coming from the client so no stray fields
 // or malformed subtasks reach the DB.
@@ -172,12 +173,22 @@ const getTemplateForProject = async (req, res) => {
         .json({ success: false, message: "No active template for this project type" });
     }
 
+    // Drop pins to employees who have since been deactivated, so the wizard
+    // never pre-fills an inactive person as the assignee.
+    const pinnedIds = (template.tasks || []).map((t) => t.assignedTo).filter(Boolean);
+    const inactivePinned = new Set(
+      pinnedIds.length
+        ? (await User.find({ _id: { $in: pinnedIds }, status: "inactive" }).select("_id").lean())
+            .map((u) => String(u._id))
+        : []
+    );
+
     const tasks = (template.tasks || []).map((t) => ({
       title:           t.name,
       description:     t.description || "",
       required_role:   t.designation || t.department || "",
       // Wizard uses `assignee_id`; template stores `assignedTo`.
-      assignee_id:     t.assignedTo ? String(t.assignedTo) : "",
+      assignee_id:     t.assignedTo && !inactivePinned.has(String(t.assignedTo)) ? String(t.assignedTo) : "",
       priority:        t.priority || "medium",
       estimated_hours: t.estimatedHours || "",
       subTasks: (t.subtasks || []).map((s) => ({ title: s.name })),

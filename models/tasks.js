@@ -9,6 +9,7 @@
  */
 
 const mongoose = require('mongoose');
+const { installActiveUserGuard } = require('../utils/activeUserGuard');
 
 // ── Sub-schemas ────────────────────────────────────────────────────────────────
 
@@ -205,6 +206,9 @@ TasksSchema.index({ project_id: 1, module_name: 1 });
 TasksSchema.index({ start_date: 1, end_date: 1 });
 TasksSchema.index({ project_id: 1, excel_import: 1 });
 TasksSchema.index({ dependency_task_id: 1 });
+
+// Never let a task / sub-task be assigned to an inactive (deactivated) user.
+installActiveUserGuard(TasksSchema, { fields: ['assigned_to'], roots: ['assigned_to', 'subtasks'] });
 
 const Task = mongoose.model('Task', TasksSchema);
 module.exports = Task;
