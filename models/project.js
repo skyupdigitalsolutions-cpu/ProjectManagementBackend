@@ -49,6 +49,8 @@ const ProjectSchema = mongoose.Schema(
         "website_development", "graphic_design", "ui_ux_design",
         "automation", "email_marketing", "branding", "machine_learning",
         "google_ads", "role_based_dashboards", "gmb",
+        // Offered by the wizard but previously missing → project creation failed
+        "social_media_marketing", "meta_ads", "video_editing",
       ],
       default: "other",
     },
@@ -65,6 +67,8 @@ const ProjectSchema = mongoose.Schema(
         "website_development", "graphic_design", "ui_ux_design",
         "automation", "email_marketing", "branding", "machine_learning",
         "google_ads", "role_based_dashboards", "gmb",
+        // Offered by the wizard but previously missing → project creation failed
+        "social_media_marketing", "meta_ads", "video_editing",
       ],
       default: [],
     },
