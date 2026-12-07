@@ -178,7 +178,6 @@ const updateUser = async (req, res) => {
 
     // Employees cannot change these fields through the profile-edit flow
     if (!isAdminOrManager) {
-      delete updates.role;
       delete updates.status;
       delete updates.department;
       delete updates.designation;
@@ -188,7 +187,11 @@ const updateUser = async (req, res) => {
       delete updates.pfDetails;
     }
 
-    // Fields that must never be patched directly
+    // Fields that must never be patched directly.
+    // role: changed ONLY through the admin-only PATCH /users/:id/role endpoint.
+    // Previously managers could set role here (incl. on their own account,
+    // e.g. promoting themselves to admin), so it is now always stripped.
+    delete updates.role;
     delete updates.password;
     delete updates._id;
     delete updates.createdAt;
