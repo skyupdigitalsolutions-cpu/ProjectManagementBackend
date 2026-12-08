@@ -45,6 +45,12 @@ const ClientSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    // Set when the client came from the Skyup CRM (converted lead id there).
+    crm_ref: {
+      type: String,
+      default: null,
+      trim: true,
+    },
   },
   { timestamps: true }
 );
