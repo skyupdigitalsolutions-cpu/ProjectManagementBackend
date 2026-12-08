@@ -110,6 +110,9 @@ const ProjectSchema = mongoose.Schema(
 
     plan_version: { type: Number, default: 1 },
 
+    // Set when the project was opened from the Skyup CRM (converted lead id there).
+    crm_ref: { type: String, default: null, trim: true },
+
     // Employees selected for THIS project. Auto-generation / auto-assignment
     // only considers these people. Empty array = fall back to all employees.
     team_members: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
