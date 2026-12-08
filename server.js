@@ -177,6 +177,9 @@ if (process.env.ENABLE_SEED_ADMIN === 'true') {
 // because the catch-all /api router would intercept the request first
 // and return 404 before excelTemplateRoutes ever gets a chance to handle it.
 app.use('/api/excel-template', require('./routes/Exceltemplateroutes'));
+// Skyup CRM ↔ PM link (server-to-server, key-protected). Mounted before the
+// catch-all /api router for the same reason as above.
+app.use('/api/integration', require('./routes/integrationRoutes'));
 app.use('/api', routes);
 
 // ─── 404 ─────────────────────────────────────────────────────────────────────
