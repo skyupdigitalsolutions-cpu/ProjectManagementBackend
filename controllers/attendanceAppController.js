@@ -79,6 +79,41 @@ function punchesOf(rec) {
   return [rec.clock_in, ...(rec.breaks || []).flatMap((b) => [b.start, b.end]), rec.clock_out].filter(Boolean);
 }
 
+/**
+ * Build punch segments (in/out pairs) from the distinct punches of a day.
+ * Punches alternate: 1st=in, 2nd=out, 3rd=in, 4th=out, ...
+ * Returns an array of { punch_in, punch_out, duration_minutes, segment_number }.
+ * A trailing unpaired punch gets punch_out: null (still at work / break).
+ */
+function buildPunchSegments(rec) {
+  // Use raw_logs for fingerprint-based records; fall back to clock_in/out + breaks for app records.
+  let times;
+  if (rec.raw_logs?.length) {
+    // De-duplicate and merge bursts the same way EsslController does
+    const { distinctPunches } = require("../services/attendanceRepair");
+    const { distinct } = distinctPunches(rec.raw_logs);
+    times = distinct.map((p) => new Date(p.time));
+  } else {
+    // App-based clock: reconstruct from clock_in, breaks, clock_out
+    times = [rec.clock_in, ...(rec.breaks || []).flatMap((b) => [b.start, b.end]), rec.clock_out].filter(Boolean).map((t) => new Date(t));
+    times.sort((a, b) => a - b);
+  }
+  if (!times.length) return [];
+
+  const segments = [];
+  for (let i = 0; i < times.length; i += 2) {
+    const punchIn = times[i];
+    const punchOut = times[i + 1] || null;
+    segments.push({
+      segment_number: segments.length + 1,
+      punch_in: punchIn,
+      punch_out: punchOut,
+      duration_minutes: punchOut ? Math.round((punchOut - punchIn) / 60000) : null,
+    });
+  }
+  return segments;
+}
+
 function evaluate(rec, ymd, pol, today) {
   if (rec.no_times) rec = { ...rec, clock_in: null, clock_out: null, hours_worked: null };
   const off = pol.weeklyOffs.includes(weekday(ymd)) || pol.holidays.has(ymd);
@@ -119,6 +154,8 @@ function evaluate(rec, ymd, pol, today) {
     uncorrected_punches: pol.clockOffset ? (rec.raw_logs || []).filter((l) => !(Number(l.clock_offset_applied) || 0)).length : 0,
     split_records: rec.split_records || 1,
     stored_status: rec.status,
+    punch_segments: buildPunchSegments(rec),
+    total_punches: punchesOf(rec).length,
     ...adminInfo(rec),
   };
 }
@@ -319,6 +356,27 @@ const getRegister = async (req, res) => {
     for (let d = from; d <= to; d = addDays(d, 1)) if (!pol.weeklyOffs.includes(weekday(d)) && !pol.holidays.has(d)) working++;
     const holidays = [...pol.holidays].filter(([d]) => d >= from && d <= to).map(([date, name]) => ({ date, name }));
     res.json({ success: true, month: `${m[1]}-${m[2]}`, working_days_in_month: working, holidays, policy: policySummary(pol), data });
+  } catch (e) { fail(res, e); }
+};
+
+// GET /api/attendance-app/punch-log?month=YYYY-MM  (admin, manager)
+// Returns every employee's day-by-day attendance with full punch segments for the
+// entire month — designed for a single "Download all" CSV export.
+const getPunchLog = async (req, res) => {
+  try {
+    const m = /^(\d{4})-(\d{2})$/.exec(String(req.query.month || todayIst().slice(0, 7)));
+    if (!m || +m[2] < 1 || +m[2] > 12) throw new HttpError(400, "month must be YYYY-MM");
+    const from = `${m[1]}-${m[2]}-01`;
+    const to = new Date(Date.UTC(+m[1], +m[2], 0)).toISOString().slice(0, 10);
+    const pol = await loadPolicy();
+    const users = await User.find(TRACKED_USERS).select(SUMMARY_USER).sort({ name: 1 }).lean();
+    const { recMap, leaveMap } = await loadRange(users.map((u) => u._id), from, to);
+    const data = [];
+    for (const u of users) {
+      const days = resolveDays(u, from, to, recMap.get(String(u._id)) || new Map(), leaveMap.get(String(u._id)) || [], pol);
+      data.push({ user: u, days });
+    }
+    res.json({ success: true, month: `${m[1]}-${m[2]}`, from, to, policy: policySummary(pol), data });
   } catch (e) { fail(res, e); }
 };
 
@@ -924,5 +982,5 @@ const createEmployeesFromMachine = async (req, res) => {
   } catch (e) { fail(res, e); }
 };
 
-module.exports = { machineClearRequests, machineFullUpload, machineRestart, createEmployeesFromMachine, getMachine, machineResync, machineFetchUsers, bulkHolidays, bulkLeaves, getDataHealth, repairData, undoRepair, listIds, saveIds, discardUnassigned, setUserIds, saveDayRecord, listUsers, getDay, getUserTimeline, getRegister, getLeaveBalance,
+module.exports = { machineClearRequests, machineFullUpload, machineRestart, createEmployeesFromMachine, getMachine, machineResync, machineFetchUsers, bulkHolidays, bulkLeaves, getDataHealth, repairData, undoRepair, listIds, saveIds, discardUnassigned, setUserIds, saveDayRecord, listUsers, getDay, getUserTimeline, getRegister, getPunchLog, getLeaveBalance,
   _internals: { evaluate, resolveDays, summarise, istYmd, dayStart } };
