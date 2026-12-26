@@ -983,4 +983,4 @@ const createEmployeesFromMachine = async (req, res) => {
 };
 
 module.exports = { machineClearRequests, machineFullUpload, machineRestart, createEmployeesFromMachine, getMachine, machineResync, machineFetchUsers, bulkHolidays, bulkLeaves, getDataHealth, repairData, undoRepair, listIds, saveIds, discardUnassigned, setUserIds, saveDayRecord, listUsers, getDay, getUserTimeline, getRegister, getPunchLog, getLeaveBalance,
-  _internals: { evaluate, resolveDays, summarise, istYmd, dayStart } };
+  _internals: { evaluate, resolveDays, summarise, istYmd, dayStart, loadPolicy, loadRange, addDays, weekday } };
