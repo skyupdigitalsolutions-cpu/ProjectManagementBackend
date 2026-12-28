@@ -72,7 +72,12 @@ const productivityRoutes = require("./productivityRoutes");
 // ── Attendance PWA (read-only views over attendance, leave and policy) ───────
 const attendanceAppRoutes = require("./attendanceAppRoutes");
 
+// ── Live updates (tells open pages when to refresh) ───────────────────────────
+const { protect } = require("../middleware/authMiddleware");
+const { liveHandler } = require("../services/liveUpdates");
+
 // ── Mount routes ──────────────────────────────────────────────────────────────
+router.get("/live", protect, liveHandler);
 router.use("/auth", authRoutes);
 router.use("/users", userRoutes);
 router.use("/members", memberRoutes);

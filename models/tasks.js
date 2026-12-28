@@ -237,5 +237,8 @@ TasksSchema.pre('save', function () {
   if (this.status === 'in-progress') this.status = 'todo';
 });
 
+// Open pages refresh themselves when this collection changes
+require('../services/liveUpdates').watchModel(TasksSchema, 'tasks');
+
 const Task = mongoose.model('Task', TasksSchema);
 module.exports = Task;

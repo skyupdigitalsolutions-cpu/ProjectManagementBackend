@@ -66,5 +66,8 @@ const NotificationSchema = mongoose.Schema(
 NotificationSchema.index({ user_id: 1, is_read: 1 });
 NotificationSchema.index({ sender_id: 1, is_sent: 1 });
 
+// Open pages refresh themselves when this collection changes
+require('../services/liveUpdates').watchModel(NotificationSchema, 'notifications');
+
 const Notification = mongoose.model("Notification", NotificationSchema);
 module.exports = Notification;

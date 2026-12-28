@@ -139,5 +139,8 @@ ProjectSchema.index({ manager_id: 1, status: 1 });
 // Never make an inactive (deactivated) user the manager or a team member.
 installActiveUserGuard(ProjectSchema, { fields: ['manager_id', 'team_members'], roots: ['manager_id', 'team_members'] });
 
+// Open pages refresh themselves when this collection changes
+require('../services/liveUpdates').watchModel(ProjectSchema, 'projects');
+
 const Project = mongoose.model("Project", ProjectSchema);
 module.exports = Project;

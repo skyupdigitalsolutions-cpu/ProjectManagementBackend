@@ -39,5 +39,8 @@ const AssignmentSchema = mongoose.Schema(
   { timestamps: true }
 );
 
+// Open pages refresh themselves when this collection changes
+require('../services/liveUpdates').watchModel(AssignmentSchema, 'projects');
+
 const Assignment = mongoose.model("Assignment", AssignmentSchema);
 module.exports = Assignment;
