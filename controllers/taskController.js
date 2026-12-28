@@ -20,12 +20,20 @@ const {
 } = require('../services/autoAssignService');
 const { getLockState, annotateLockState, stampUnlocks } = require('../services/phaseGate');
 const { notifyAdmins } = require('../services/notify');
+const {
+  TIMER_FIELDS, assertEmployeeMayChange, initialTimerFields, changeStatus,
+} = require('../services/taskTimer');
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 const handleError = (res, error, statusCode = 500) => {
-  console.error(error);
+  // Errors raised on purpose (e.g. missing hold reason) carry their own status.
+  if (error.statusCode) statusCode = error.statusCode;
+  else console.error(error);
   return res.status(statusCode).json({ success: false, message: error.message || 'Internal server error' });
 };
+
+// Who put the task on hold is shown next to the reason.
+const HOLD_BY = { path: 'hold_logs.held_by', select: 'name' };
 
 const PRIORITY_SCORE = { critical: 100, high: 75, medium: 50, low: 25 };
 
@@ -71,7 +79,7 @@ const createTask = async (req, res) => {
       project_id, assignment_id, title, description, assigned_to, assigned_by,
       status, priority, due_date, estimated_hours,
       requires_permission, permission_description,
-      required_role, required_department,
+      required_role, required_department, hold_reason,
     } = req.body;
 
     if (!isValidObjectId(project_id))
@@ -97,6 +105,7 @@ const createTask = async (req, res) => {
       permission_status:      permStatus,
       required_role:          required_role || null,
       required_department:    required_department || null,
+      ...initialTimerFields(effectiveStatus, { reason: hold_reason, userId: req.user?._id }),
     });
 
     if (assigned_to && assigned_to.toString() !== req.user?._id?.toString()) {
@@ -177,6 +186,7 @@ const getAllTasks = async (req, res) => {
         .populate('assigned_to', 'name email department designation')
         .populate('assigned_by', 'name email')
         .populate('subtasks.assigned_to', 'name email')
+        .populate(HOLD_BY)
         .sort({ priority_score: -1, due_date: 1 })
         .skip(skip)
         .limit(Number(limit)),
@@ -209,7 +219,8 @@ const getTaskById = async (req, res) => {
       .populate('assigned_to', 'name email department designation')
       .populate('assigned_by', 'name email')
       .populate('permission_granted_by', 'name email')
-      .populate('subtasks.assigned_to',  'name email');
+      .populate('subtasks.assigned_to',  'name email')
+      .populate(HOLD_BY);
 
     if (!task)
       return res.status(404).json({ success: false, message: 'Task not found' });
@@ -260,25 +271,45 @@ const updateTask = async (req, res) => {
     delete updates.phase;      // phase is workflow metadata, not user-editable here
     delete updates.phase_name;
 
+    // Time tracking is set by the server only
+    const holdReason = updates.hold_reason;
+    delete updates.hold_reason;
+    delete updates.completed_at;
+    TIMER_FIELDS.forEach((field) => delete updates[field]);
+
     if (updates.priority) {
       updates.priority_score = PRIORITY_SCORE[updates.priority] || 50;
     }
-    if (updates.status === 'completed') {
-      updates.completed_at    = updates.completed_at ?? new Date();
-      updates.progress_percent = 100;
-    } else if (updates.status && updates.status !== 'completed') {
-      updates.completed_at = null;
-    }
 
-    const updated = await Task.findByIdAndUpdate(
-      id, { $set: updates }, { new: true, runValidators: true }
-    )
-      .populate('assigned_to', 'name email')
-      .populate('assigned_by', 'name email');
+    // Edit forms send the status even when it did not change — ignore it then.
+    let nextStatus = updates.status && updates.status !== task.status ? updates.status : null;
+    delete updates.status;
+
+    // Handed to someone else while running → the new assignee has to start it.
+    const newAssignee = updates.assigned_to !== undefined &&
+      String(updates.assigned_to || '') !== String(task.assigned_to || '');
+    if (newAssignee && !nextStatus && task.status === 'in-progress') nextStatus = 'todo';
+
+    let updated;
+    if (nextStatus) {
+      assertEmployeeMayChange(req.user, task.status, nextStatus);
+      updated = await changeStatus(task, nextStatus, { user: req.user, reason: holdReason, extra: updates });
+    } else {
+      updated = await Task.findByIdAndUpdate(
+        id, { $set: updates }, { new: true, runValidators: true }
+      );
+    }
+    await updated.populate([
+      { path: 'assigned_to', select: 'name email' },
+      { path: 'assigned_by', select: 'name email' },
+      HOLD_BY,
+    ]);
 
     // Notify admins whenever a non-admin edits a task from their dashboard
     if (!isAdmin) {
-      const statusNote = updates.status ? ` — status set to "${updates.status}"` : '';
+      const statusNote = nextStatus
+        ? ` — status set to "${nextStatus}"${nextStatus === 'on-hold' ? ` (reason: ${String(holdReason).trim()})` : ''}`
+        : '';
       await notifyAdmins({
         message:   `${req.user.name || 'An employee'} updated task "${task.title}"${statusNote}.`,
         type:      'task_updated',
@@ -302,13 +333,13 @@ const updateTask = async (req, res) => {
 
 /**
  * PATCH /tasks/:id/status
- * Body: { status }
+ * Body: { status, hold_reason? }   hold_reason is required for "on-hold"
  * Simpler endpoint used by kanban / quick-status-change UIs.
  */
 const updateTaskStatus = async (req, res) => {
   try {
     const { id } = req.params;
-    const { status } = req.body;
+    const { status, hold_reason } = req.body;
 
     if (!isValidObjectId(id))
       return res.status(400).json({ success: false, message: 'Invalid task ID' });
@@ -339,21 +370,21 @@ const updateTaskStatus = async (req, res) => {
       }
     }
 
-    const statusUpdates = { status };
-    if (status === 'completed') {
-      statusUpdates.completed_at    = new Date();
-      statusUpdates.progress_percent = 100;
-    } else {
-      statusUpdates.completed_at = null;
+    // "in-progress" again on a task without a clock = task from before time
+    // tracking existed; let the employee start its clock.
+    const startsOldTask = status === 'in-progress' && !task.timer_started_at;
+    if (status === task.status && !startsOldTask) {
+      await task.populate([{ path: 'assigned_to', select: 'name email' }, HOLD_BY]);
+      return res.status(200).json({ success: true, data: task });
     }
+    if (status !== task.status) assertEmployeeMayChange(req.user, task.status, status);
 
-    const updated = await Task.findByIdAndUpdate(
-      id, { $set: statusUpdates }, { new: true }
-    ).populate('assigned_to', 'name email');
+    const updated = await changeStatus(task, status, { user: req.user, reason: hold_reason });
+    await updated.populate([{ path: 'assigned_to', select: 'name email' }, HOLD_BY]);
 
     if (!isAdmin) {
       await notifyAdmins({
-        message:   `${req.user.name || 'An employee'} changed task "${task.title}" status to "${status}".`,
+        message:   `${req.user.name || 'An employee'} changed task "${task.title}" status to "${status}"${status === 'on-hold' ? ` (reason: ${String(hold_reason).trim()})` : ''}.`,
         type:      status === 'completed' ? 'task_completed' : 'task_updated',
         ref_id:    task._id,
         ref_type:  'Task',
@@ -390,7 +421,7 @@ const deleteTask = async (req, res) => {
 
 const bulkUpdateStatus = async (req, res) => {
   try {
-    const { task_ids, status } = req.body;
+    const { task_ids, status, hold_reason } = req.body;
 
     if (!Array.isArray(task_ids) || task_ids.length === 0)
       return res.status(400).json({ success: false, message: 'task_ids must be a non-empty array' });
@@ -399,9 +430,8 @@ const bulkUpdateStatus = async (req, res) => {
     if (!validStatuses.includes(status))
       return res.status(400).json({ success: false, message: `Invalid status: ${status}` });
 
-    const extraUpdates = status === 'completed'
-      ? { completed_at: new Date(), progress_percent: 100 }
-      : { completed_at: null };
+    if (status === 'on-hold' && !String(hold_reason || '').trim())
+      return res.status(400).json({ success: false, message: 'Please enter a reason for putting the tasks on hold.' });
 
     // ── Phase gate: non-admins can't bulk-update locked tasks ──
     if (req.user.role !== 'admin') {
@@ -418,10 +448,12 @@ const bulkUpdateStatus = async (req, res) => {
       }
     }
 
-    const result = await Task.updateMany(
-      { _id: { $in: task_ids } },
-      { $set: { status, ...extraUpdates } }
+    // One by one, because each task has its own clock to start or stop
+    const toChange = await Task.find({ _id: { $in: task_ids }, status: { $ne: status } });
+    const results  = await Promise.allSettled(
+      toChange.map((t) => changeStatus(t, status, { user: req.user, reason: hold_reason }))
     );
+    const changed = results.filter((r) => r.status === 'fulfilled').length;
 
     // Re-stamp unlock times for every affected project (completions may unlock later phases)
     const projs = await Task.find({ _id: { $in: task_ids } }).distinct('project_id');
@@ -429,7 +461,7 @@ const bulkUpdateStatus = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: `${result.modifiedCount} task(s) updated to '${status}'`,
+      message: `${changed} task(s) updated to '${status}'`,
     });
   } catch (error) {
     return handleError(res, error);
@@ -505,17 +537,15 @@ const updateProgress = async (req, res) => {
       }
     }
 
-    const updated = await Task.findByIdAndUpdate(
-      id,
-      {
-        $set: {
-          progress_percent: percent,
-          status:           percent === 100 ? 'completed' : undefined,
-          completed_at:     percent === 100 ? new Date()  : null,
-        },
-      },
-      { new: true }
-    );
+    let updated;
+    if (percent === 100 && task.status !== 'completed') {
+      assertEmployeeMayChange(req.user, task.status, 'completed');
+      updated = await changeStatus(task, 'completed', { user: req.user });
+    } else {
+      updated = await Task.findByIdAndUpdate(
+        id, { $set: { progress_percent: percent } }, { new: true }
+      );
+    }
 
     if (!updated) return res.status(404).json({ success: false, message: 'Task not found' });
 
@@ -601,18 +631,14 @@ const requestPermission = async (req, res) => {
     if (task.assigned_to?.toString() !== req.user._id.toString())
       return res.status(403).json({ success: false, message: 'Only the assigned employee can request permission' });
 
-    const updated = await Task.findByIdAndUpdate(
-      id,
-      {
-        $set: {
-          requires_permission:    true,
-          permission_description: reason || task.permission_description,
-          permission_status:      'pending',
-          status:                 'blocked',
-        },
+    const updated = await changeStatus(task, 'blocked', {
+      user:  req.user,
+      extra: {
+        requires_permission:    true,
+        permission_description: reason || task.permission_description,
+        permission_status:      'pending',
       },
-      { new: true }
-    );
+    });
 
     return res.status(200).json({ success: true, data: updated, message: 'Permission requested' });
   } catch (error) {
@@ -644,14 +670,13 @@ const reassignTask = async (req, res) => {
       trigger,
     };
 
-    const updated = await Task.findByIdAndUpdate(
-      id,
-      {
-        $set: { assigned_to: to_user, status: 'todo' },
-        $push: { reassign_logs: logEntry },
-      },
-      { new: true }
-    ).populate('assigned_to', 'name email');
+    // Back to "todo": stops the clock, the new assignee starts it again
+    const updated = await changeStatus(task, 'todo', {
+      user:  req.user,
+      extra: { assigned_to: to_user },
+      push:  { reassign_logs: logEntry },
+    });
+    await updated.populate('assigned_to', 'name email');
 
     await Notification.create({
       user_id:   to_user,

@@ -570,6 +570,7 @@ const getAssignmentById = async (req, res) => {
         .populate("user_id", "name email department designation status"),
       Task.find({ assignment_id: id })
         .populate("assigned_to", "name email department designation")
+        .populate("hold_logs.held_by", "name")
         .sort({ start_date: 1, priority_score: -1 }),
     ]);
 
