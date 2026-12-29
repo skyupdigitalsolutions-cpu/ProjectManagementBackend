@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const ProjectMember = require("../models/project_member");
 const Project = require("../models/project");
 const Notification = require("../models/notification");
+const { isProjectManager } = require("../services/projectAssignees");
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -18,8 +19,8 @@ const handleError = (res, error, statusCode = 500) => {
  */
 const canManageProject = async (projectId, user) => {
   if (user.role === "admin") return true;
-  const project = await Project.findById(projectId).select("manager_id");
-  return project && project.manager_id.toString() === user._id.toString();
+  const project = await Project.findById(projectId).select("manager_id assignees");
+  return project && isProjectManager(project, user);
 };
 
 // ─── ADD MEMBER ──────────────────────────────────────────────────────────────

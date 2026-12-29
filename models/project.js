@@ -28,6 +28,10 @@ const ProjectSchema = mongoose.Schema(
       required: [true, "Please assign a manager"],
     },
 
+    // Everyone the project is assigned to: managers, employees or both.
+    // Written together with manager_id by services/projectAssignees.js.
+    assignees: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+
     // ── NEW: Client reference ─────────────────────────────────────────────
     client_id: {
       type: mongoose.Schema.Types.ObjectId,
@@ -135,9 +139,13 @@ ProjectSchema.pre("save", async function () {
 // Fast lookup
 ProjectSchema.index({ client_id: 1 });
 ProjectSchema.index({ manager_id: 1, status: 1 });
+ProjectSchema.index({ assignees: 1 });
 
 // Never make an inactive (deactivated) user the manager or a team member.
-installActiveUserGuard(ProjectSchema, { fields: ['manager_id', 'team_members'], roots: ['manager_id', 'team_members'] });
+installActiveUserGuard(ProjectSchema, {
+  fields: ['manager_id', 'assignees', 'team_members'],
+  roots:  ['manager_id', 'assignees', 'team_members'],
+});
 
 // Open pages refresh themselves when this collection changes
 require('../services/liveUpdates').watchModel(ProjectSchema, 'projects');

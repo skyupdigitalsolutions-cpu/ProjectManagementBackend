@@ -698,7 +698,16 @@ const reassignTask = async (req, res) => {
 const getTaskStats = async (req, res) => {
   try {
     // admin → all · manager → dept employees + own · employee → own
-    const matchFilter = await buildTaskScope(req.user);
+    const scope = await buildTaskScope(req.user);
+    const { assigned_to } = req.query;           // optional: numbers for one person
+    if (assigned_to && !isValidObjectId(assigned_to))
+      return res.status(400).json({ success: false, message: 'Invalid assigned_to' });
+    if (assigned_to && !assigneeAllowed(scope, assigned_to))
+      return res.status(200).json({ success: true, data: { by_status: {}, by_priority: {}, delayed: 0, total: 0 } });
+    // Aggregations do not convert strings to ObjectIds by themselves
+    const matchFilter = assigned_to
+      ? { assigned_to: new mongoose.Types.ObjectId(assigned_to) }
+      : scope;
 
     const [byStatus, byPriority, delayed] = await Promise.all([
       Task.aggregate([{ $match: matchFilter }, { $group: { _id: '$status',   count: { $sum: 1 } } }]),

@@ -11,6 +11,7 @@ const {
   PROJECT_TYPE_ROLES,
 } = require("../services/autoAssignService");
 const { adaptiveAutoAssign } = require("../services/adaptiveAssignmentEngine");
+const { resolveAssignees, syncAssignees } = require("../services/projectAssignees");
 const { interpretRequirements, flattenModulesToDrafts } = require("../services/requirementInterpreter");
 const { scheduleTasks }                                  = require("../services/schedulingEngine");
 
@@ -221,18 +222,20 @@ const createProjectWizard = async (req, res) => {
       return res.status(400).json({ success: false, message: "project data is required" });
 
     // ── 1. Create the project ────────────────────────────────────────────
-    const project = await Project.create({
-      ...projectData,
-      manager_id: projectData.manager_id || req.user._id,
-    });
+    // Older callers send only manager_id
+    const people = projectData.assignees !== undefined
+      ? await resolveAssignees(projectData.assignees, { fallbackUserId: req.user._id })
+      : { manager_id: projectData.manager_id || req.user._id };
+    const project = await Project.create({ ...projectData, ...people });
     createdProjectId = project._id;
 
-    // ── 2. Auto-enroll manager ───────────────────────────────────────────
+    // ── 2. Auto-enroll manager and everyone the project is assigned to ───
     await ProjectMember.findOneAndUpdate(
       { project_id: project._id, user_id: project.manager_id },
       { project_id: project._id, user_id: project.manager_id, role_in_project: "manager" },
       { upsert: true, new: true }
     );
+    await syncAssignees(project, { senderId: req.user._id });
 
     // ════════════════════════════════════════════════════════════════════
     // MODE A: FULL AUTO-PLAN from description

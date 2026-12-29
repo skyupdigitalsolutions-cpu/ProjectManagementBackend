@@ -22,6 +22,10 @@ const { parseProjectDocument }     = require('../services/documentParser');
 const eventBus                     = require('../services/eventBus');
 const { generateUnifiedProjectPlan } = require('../services/taskGenerationService');
 const { autoCreateTasksForProject }  = require('../services/taskService');
+const { resolveAssignees, syncAssignees, managedBy, isProjectManager } = require('../services/projectAssignees');
+
+// Who the project is assigned to, for lists and detail pages
+const ASSIGNEES = { path: 'assignees', select: 'name email designation role' };
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 
@@ -55,7 +59,7 @@ const createProject = async (req, res) => {
     const {
       title, description, manager_id, status, priority,
       start_date, end_date, project_type, project_types, complexity,
-      client_info, client_id,
+      client_info, client_id, assignees,
     } = req.body;
 
     if (manager_id && !isValidObjectId(manager_id)) {
@@ -72,6 +76,11 @@ const createProject = async (req, res) => {
         return res.status(404).json({ success: false, message: 'Client not found' });
       }
     }
+
+    // Older callers send only manager_id
+    const people = assignees !== undefined
+      ? await resolveAssignees(assignees, { fallbackUserId: req.user._id })
+      : { manager_id: manager_id || req.user._id };
 
     let documentPath          = null;
     let documentText          = null;
@@ -109,7 +118,7 @@ const createProject = async (req, res) => {
     const project = await Project.create({
       title,
       description:            extractedDescription || description,
-      manager_id:             manager_id || req.user._id,
+      ...people,
       client_id:              client_id  || null,
       status,
       priority,
@@ -130,6 +139,7 @@ const createProject = async (req, res) => {
       user_id:         project.manager_id,
       role_in_project: 'manager',
     });
+    await syncAssignees(project, { senderId: req.user._id });
 
     // Auto-create tasks based on projectType (non-blocking)
     autoCreateTasksForProject(project, req.user._id)
@@ -167,7 +177,7 @@ const getAllProjects = async (req, res) => {
 
     let filter = {};
     if (role === 'manager') {
-      filter.manager_id = userId;
+      Object.assign(filter, { $and: [managedBy(userId)] });   // $and: search uses $or below
     } else if (role === 'employee') {
       const [memberships, taskProjectIds] = await Promise.all([
         ProjectMember.find({ user_id: userId, status: 'active' }).select('project_id'),
@@ -192,7 +202,8 @@ const getAllProjects = async (req, res) => {
     const skip = (Number(page) - 1) * Number(limit);
     const [projects, total] = await Promise.all([
       Project.find(filter)
-        .populate('manager_id', 'name email designation')
+        .populate('manager_id', 'name email designation role')
+        .populate(ASSIGNEES)
         .populate('client_id', 'name companyName email phone')
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -222,7 +233,8 @@ const getProjectById = async (req, res) => {
     }
 
     const project = await Project.findById(id)
-      .populate('manager_id', 'name email designation department')
+      .populate('manager_id', 'name email designation department role')
+      .populate(ASSIGNEES)
       .populate('client_id',  'name companyName email phone address gstNumber');
 
     if (!project) {
@@ -307,7 +319,7 @@ const updateProject = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Project not found' });
 
     const isAdmin   = req.user.role === 'admin';
-    const isManager = project.manager_id.toString() === req.user._id.toString();
+    const isManager = isProjectManager(project, req.user);
     if (!isAdmin && !isManager)
       return res.status(403).json({ success: false, message: 'Not authorised' });
 
@@ -315,6 +327,14 @@ const updateProject = async (req, res) => {
     delete updates._id;
     delete updates.createdAt;
     delete updates.updatedAt;
+
+    const previous = project.assignees?.length ? project.assignees : [project.manager_id];
+    if (updates.assignees !== undefined) {
+      Object.assign(updates, await resolveAssignees(updates.assignees, {
+        currentManagerId: project.manager_id,
+        fallbackUserId:   req.user._id,
+      }));
+    }
 
     // Validate client_id if being updated
     if (updates.client_id) {
@@ -351,6 +371,9 @@ const updateProject = async (req, res) => {
     )
       .populate('manager_id', 'name email')
       .populate('client_id',  'name companyName email');
+
+    if (updates.assignees) await syncAssignees(updated, { previous, senderId: req.user._id });
+    await updated.populate(ASSIGNEES);
 
     return res.status(200).json({ success: true, data: updated });
   } catch (error) {
@@ -397,7 +420,7 @@ const deleteProject = async (req, res) => {
 
 const getProjectStats = async (req, res) => {
   try {
-    const matchStage = req.user.role === 'manager' ? { manager_id: req.user._id } : {};
+    const matchStage = req.user.role === 'manager' ? managedBy(req.user._id) : {};
     const [byStatus, byPriority] = await Promise.all([
       Project.aggregate([{ $match: matchStage }, { $group: { _id: '$status',   count: { $sum: 1 } } }]),
       Project.aggregate([{ $match: matchStage }, { $group: { _id: '$priority', count: { $sum: 1 } } }]),
@@ -438,12 +461,12 @@ const uploadProjectDocument = async (req, res) => {
     if (!isValidObjectId(id))
       return res.status(400).json({ success: false, message: 'Invalid project ID' });
 
-    const project = await Project.findById(id).select('document_path title manager_id');
+    const project = await Project.findById(id).select('document_path title manager_id assignees');
     if (!project)
       return res.status(404).json({ success: false, message: 'Project not found' });
 
     const isAdmin   = req.user.role === 'admin';
-    const isManager = project.manager_id?.toString() === req.user._id.toString();
+    const isManager = isProjectManager(project, req.user);
     if (!isAdmin && !isManager)
       return res.status(403).json({ success: false, message: 'Not authorised' });
 
