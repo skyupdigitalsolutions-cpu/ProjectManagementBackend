@@ -72,7 +72,7 @@ async function markOverdueTasks() {
       status:     { $in: ['todo', 'in-progress', 'on-hold'] },
       is_delayed: { $ne: true },
     },
-    { $set: { is_delayed: true, delay_reason: 'Auto-marked: past due date' } }
+    { $set: { is_delayed: true, delay_reason: 'Auto-marked: past tentative date' } }
   );
 
   // 2) Phased tasks: the delay clock starts at unlock. Locked tasks are never

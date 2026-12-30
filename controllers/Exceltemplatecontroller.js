@@ -230,7 +230,7 @@ const getTemplateTasks = (req, res) => {
         dependency:     r.dependency     ?? r.Dependency    ?? '',
         description:    r.description    ?? r.Description   ?? r.notes         ?? '',
         module:         r.module         ?? r.Module        ?? r.category      ?? '',
-        due_date:       r.due_date       ?? r.dueDate       ?? r['Due Date']   ?? '',
+        due_date:       r.due_date       ?? r.dueDate       ?? r['Tentative Date'] ?? r['Due Date']   ?? '',
       }
     }).filter(t => t.title) // drop blank rows
 

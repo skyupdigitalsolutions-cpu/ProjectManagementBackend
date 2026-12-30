@@ -292,7 +292,7 @@ async function adaptiveAutoAssign(project, taskDrafts, assignedById) {
       await Notification.create({
         user_id:   assignee._id,
         sender_id: assignedById,
-        message:   `[Auto-Assigned] Task "${task.title}" assigned to you. Starts: ${rescheduled.start_date ? new Date(rescheduled.start_date).toDateString() : "TBD"}, Due: ${rescheduled.due_date ? new Date(rescheduled.due_date).toDateString() : "TBD"}.${decision.case === 2 ? ` Note: deadline extended due to understaffing (${decision.workload_ratio.toFixed(2)} staffing ratio).` : ""}`,
+        message:   `[Auto-Assigned] Task "${task.title}" assigned to you. Starts: ${rescheduled.start_date ? new Date(rescheduled.start_date).toDateString() : "TBD"}, Tentative date: ${rescheduled.due_date ? new Date(rescheduled.due_date).toDateString() : "TBD"}.${decision.case === 2 ? ` Note: deadline extended due to understaffing (${decision.workload_ratio.toFixed(2)} staffing ratio).` : ""}`,
         type:      "auto_assign",
         ref_id:    task._id,
         ref_type:  "Task",

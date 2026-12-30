@@ -230,7 +230,7 @@ async function autoAssignProjectTasks(project, taskDrafts, assignedById) {
       await Notification.create({
         user_id:   assignee._id,
         sender_id: assignedById,
-        message:   `[Auto-Assigned] Task "${task.title}" assigned. Starts: ${taskStart ? new Date(taskStart).toDateString() : 'TBD'}, Due: ${taskEnd ? new Date(taskEnd).toDateString() : 'TBD'}.`,
+        message:   `[Auto-Assigned] Task "${task.title}" assigned. Starts: ${taskStart ? new Date(taskStart).toDateString() : 'TBD'}, Tentative date: ${taskEnd ? new Date(taskEnd).toDateString() : 'TBD'}.`,
         type:      'auto_assign',
         ref_id:    task._id,
         ref_type:  'Task',

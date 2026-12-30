@@ -3,7 +3,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  * A project can be assigned to several people — managers, employees or both.
  *
- *   project.assignees   everyone picked in the "Assign To" field
+ *   project.assignees   everyone picked in the "Supervisor" field
  *   project.manager_id  the one responsible person older code relies on: the first
  *                       manager among the assignees, otherwise whoever saved it
  *
@@ -27,11 +27,11 @@ function badRequest(message) {
 /** Turn the submitted ids into the two project fields. */
 async function resolveAssignees(input, { currentManagerId, fallbackUserId } = {}) {
   const ids = [...new Set([].concat(input ?? []).filter(Boolean).map(String))];
-  if (!ids.length) throw badRequest('Please assign the project to at least one person.');
+  if (!ids.length) throw badRequest('Please select a supervisor.');
   if (!ids.every((id) => mongoose.Types.ObjectId.isValid(id))) throw badRequest('Invalid assignee.');
 
   const users = await User.find({ _id: { $in: ids }, role: { $in: ['manager', 'employee'] } }).select('role').lean();
-  if (users.length !== ids.length) throw badRequest('Projects can only be assigned to managers and employees.');
+  if (users.length !== ids.length) throw badRequest('The supervisor must be a manager or an employee.');
 
   const managers = ids.filter((id) => users.find((u) => String(u._id) === id).role === 'manager');
   const keep     = currentManagerId && managers.includes(String(currentManagerId));
@@ -71,7 +71,7 @@ async function syncAssignees(project, { previous = [], senderId } = {}) {
   await Promise.all(added.map((userId) => Notification.create({
     user_id:   userId,
     sender_id: senderId || null,
-    message:   `You have been assigned to the project "${project.title}"`,
+    message:   `You have been made a supervisor of the project "${project.title}"`,
     type:      'project_assigned',
     ref_id:    project._id,
     ref_type:  'Project',
