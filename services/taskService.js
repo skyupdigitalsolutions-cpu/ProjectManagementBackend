@@ -12,6 +12,7 @@ const mongoose = require('mongoose');
 const Task     = require('../models/tasks');
 const User     = require('../models/users');
 const TaskTemplate = require('../models/TaskTemplate');
+const { findOrCreateAssignment, addAssignmentMembers } = require('./projectAssignments');
 
 // ─── Template definitions ─────────────────────────────────────────────────────
 // Each projectType maps to an ordered list of task templates.
@@ -128,6 +129,13 @@ async function findUserByRole(requiredRole) {
   return byDepartment || null;
 }
 
+/** Every task belongs to an assignment, auto-created ones too. */
+async function placeInAssignment(project, title, taskDocs) {
+  const assignment = await findOrCreateAssignment(project, title);
+  taskDocs.forEach((t) => { t.assignment_id = assignment._id; });
+  await addAssignmentMembers(assignment, taskDocs.map((t) => t.assigned_to));
+}
+
 // ─── Main export ──────────────────────────────────────────────────────────────
 
 /**
@@ -205,6 +213,7 @@ async function autoCreateTasksForProject(project, createdByUserId) {
     }
 
     if (taskDocs.length > 0) {
+      await placeInAssignment(project, 'Project tasks', taskDocs);
       await Task.insertMany(taskDocs, { ordered: false });
       console.log(
         `[taskService] Created ${taskDocs.length} auto-tasks for project "${project.title}" (type: ${type})`
@@ -306,16 +315,17 @@ async function createTasksFromDbTemplate(project, type, createdByUserId) {
       estimated_days:  estDays,
       estimated_hours: estHours,
       module_name:     template.name,
-      // Subtasks carried straight from the template.
-      subtasks: (t.subtasks || [])
-        .filter((s) => s && String(s.name || '').trim() !== '')
-        .map((s) => ({ title: String(s.name).trim(), status: 'todo' })),
+      // SUBTASKS (disabled for now)
+      // subtasks: (t.subtasks || [])
+      //   .filter((s) => s && String(s.name || '').trim() !== '')
+      //   .map((s) => ({ title: String(s.name).trim(), status: 'todo' })),
     });
 
     cursor = new Date(dueDate);
   }
 
   if (taskDocs.length > 0) {
+    await placeInAssignment(project, template.name, taskDocs);
     await Task.insertMany(taskDocs, { ordered: false });
     console.log(
       `[taskService] Created ${taskDocs.length} tasks from manual template "${template.name}" for project "${project.title}" (type: ${slug})`

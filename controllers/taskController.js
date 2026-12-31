@@ -19,6 +19,7 @@ const {
   getUserWorkloadScore,
 } = require('../services/autoAssignService');
 const { getLockState, annotateLockState, stampUnlocks } = require('../services/phaseGate');
+const { checkTaskAssignment } = require('../services/projectAssignments');
 const { notifyAdmins } = require('../services/notify');
 const {
   TIMER_FIELDS, assertEmployeeMayChange, initialTimerFields, changeStatus,
@@ -87,13 +88,15 @@ const createTask = async (req, res) => {
     if (assigned_to && !isValidObjectId(assigned_to))
       return res.status(400).json({ success: false, message: 'Invalid assigned_to' });
 
+    const assignmentId = await checkTaskAssignment(assignment_id, project_id);
+
     const permStatus      = requires_permission ? 'pending' : 'not_required';
     const effectiveStatus = requires_permission ? 'blocked' : (status || 'todo');
     const priorityScore   = PRIORITY_SCORE[priority || 'medium'] || 50;
 
     const task = await Task.create({
       project_id, title, description, assigned_to: assigned_to || null,
-      assignment_id: assignment_id || null,
+      assignment_id: assignmentId,
       assigned_by:            assigned_by || req.user?._id,
       status:                 effectiveStatus,
       priority:               priority || 'medium',
@@ -183,6 +186,7 @@ const getAllTasks = async (req, res) => {
     const [tasks, total] = await Promise.all([
       Task.find(filter)
         .populate('project_id',  'title priority status')
+        .populate('assignment_id', 'title department')
         .populate('assigned_to', 'name email department designation')
         .populate('assigned_by', 'name email')
         .populate('subtasks.assigned_to', 'name email')
@@ -216,6 +220,7 @@ const getTaskById = async (req, res) => {
 
     const task = await Task.findById(id)
       .populate('project_id',  'title priority status start_date end_date')
+      .populate('assignment_id', 'title department')
       .populate('assigned_to', 'name email department designation')
       .populate('assigned_by', 'name email')
       .populate('permission_granted_by', 'name email')
@@ -270,6 +275,13 @@ const updateTask = async (req, res) => {
     delete updates.subtasks; // subtasks managed via dedicated endpoints
     delete updates.phase;      // phase is workflow metadata, not user-editable here
     delete updates.phase_name;
+
+    // The assignment must belong to the task's project. Moving a task to another
+    // project takes it out of its old assignment.
+    const movedProject = updates.project_id && String(updates.project_id) !== String(task.project_id);
+    if (updates.assignment_id !== undefined || movedProject) {
+      updates.assignment_id = await checkTaskAssignment(updates.assignment_id, updates.project_id || task.project_id);
+    }
 
     // Time tracking is set by the server only
     const holdReason = updates.hold_reason;

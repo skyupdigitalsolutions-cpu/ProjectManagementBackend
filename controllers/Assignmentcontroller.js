@@ -13,6 +13,7 @@ const {
 const { adaptiveAutoAssign } = require("../services/adaptiveAssignmentEngine");
 const { resolveAssignees, syncAssignees } = require("../services/projectAssignees");
 const { interpretRequirements, flattenModulesToDrafts } = require("../services/requirementInterpreter");
+const { addAssignmentMembers } = require("../services/projectAssignments");
 const { scheduleTasks }                                  = require("../services/schedulingEngine");
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -501,7 +502,9 @@ const createAssignment = async (req, res) => {
     if (!isValidObjectId(project_id))
       return res.status(400).json({ success: false, message: "Invalid project_id" });
 
-    const assignment = await Assignment.create({ ...req.body });
+    const { members, ...fields } = req.body;
+    const assignment = await Assignment.create(fields);
+    if (Array.isArray(members)) await addAssignmentMembers(assignment, members);
     return res.status(201).json({ success: true, data: assignment });
   } catch (error) {
     if (error.name === "ValidationError")
@@ -525,17 +528,25 @@ const getAssignments = async (req, res) => {
 
     const assignments = await Assignment.find(filter)
       .populate("project_id", "title status priority project_type")
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: project_id ? 1 : -1 });   // one project: in the order they were added
 
     // Enrich with task counts AND members so the edit wizard can pre-populate team
     const ids = assignments.map(a => a._id);
-    const [taskCounts, memberDocs] = await Promise.all([
+    // ?with_tasks=true → each assignment also carries its tasks (project page)
+    const withTasks = project_id && req.query.with_tasks === 'true';
+    const [taskCounts, memberDocs, taskDocs] = await Promise.all([
       Task.aggregate([
         { $match: { assignment_id: { $in: ids } } },
         { $group: { _id: '$assignment_id', count: { $sum: 1 } } },
       ]),
       AssignmentMember.find({ assignment_id: { $in: ids } })
         .populate('user_id', 'name email department designation status'),
+      withTasks
+        ? Task.find({ assignment_id: { $in: ids } })
+            .populate('assigned_to', 'name email department designation')
+            .populate('hold_logs.held_by', 'name')
+            .sort({ due_date: 1, priority_score: -1 })
+        : [],
     ]);
     const countMap = Object.fromEntries(taskCounts.map(t => [t._id.toString(), t.count]));
 
@@ -551,6 +562,7 @@ const getAssignments = async (req, res) => {
       ...a.toObject(),
       task_count: countMap[a._id.toString()] ?? 0,
       members: memberMap[a._id.toString()] ?? [],
+      ...(withTasks && { tasks: taskDocs.filter(t => String(t.assignment_id) === String(a._id)) }),
     }));
 
     return res.status(200).json({ success: true, data: enriched });

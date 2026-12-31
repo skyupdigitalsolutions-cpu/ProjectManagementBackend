@@ -26,6 +26,7 @@ const User         = require('../models/users');
 
 const { parseExcelFile, generateExcelTemplate } = require('../services/excelParserService');
 const { validateExcelRows }                     = require('../validations/excelValidation');
+const { findOrCreateAssignment, addAssignmentMembers } = require('../services/projectAssignments');
 const { assignBatch }                           = require('../services/excelAssignmentService');
 const { cleanupExcelFile }                      = require('../middleware/excelUploadMiddleware');
 
@@ -109,6 +110,11 @@ const importFromExcel = async (req, res) => {
       projectId,
       req.user._id
     );
+
+    // Imported tasks get their own assignment on the project page
+    const importAssignment = await findOrCreateAssignment(project, 'Excel import');
+    taskDocs.forEach((t) => { t.assignment_id = importAssignment._id; });
+    await addAssignmentMembers(importAssignment, taskDocs.map((t) => t.assigned_to));
 
     // Mark every task as coming from an Excel import (for overwrite filtering)
     taskDocs.forEach((t) => { t.excel_import = true; });

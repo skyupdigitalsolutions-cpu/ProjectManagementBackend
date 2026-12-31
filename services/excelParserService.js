@@ -105,7 +105,7 @@ function generateExcelTemplate() {
   const sampleData = [
     {
       Task:         'Design UI mockups',
-      Subtask:      'Homepage wireframe',
+      // Subtask:      'Homepage wireframe',   // SUBTASKS (disabled for now)
       Role:         'UI Designer',
       Department:   'Design',
       Priority:     'high',
@@ -116,7 +116,7 @@ function generateExcelTemplate() {
     },
     {
       Task:         'Develop REST API',
-      Subtask:      'User authentication endpoints',
+      // Subtask:      'User authentication endpoints',   // SUBTASKS (disabled for now)
       Role:         'Backend Developer',
       Department:   'Web Development',
       Priority:     'critical',
@@ -127,7 +127,7 @@ function generateExcelTemplate() {
     },
     {
       Task:         'Frontend integration',
-      Subtask:      'Connect login page to API',
+      // Subtask:      'Connect login page to API',   // SUBTASKS (disabled for now)
       Role:         'Frontend Developer',
       Department:   'Web Development',
       Priority:     'high',
@@ -143,7 +143,7 @@ function generateExcelTemplate() {
   // Column widths
   ws['!cols'] = [
     { wch: 30 }, // Task
-    { wch: 35 }, // Subtask
+    // { wch: 35 }, // Subtask   (disabled for now)
     { wch: 25 }, // Role
     { wch: 25 }, // Department
     { wch: 12 }, // Priority

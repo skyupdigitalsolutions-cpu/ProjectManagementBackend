@@ -27,9 +27,9 @@ const {
   reassignTask,
   getTaskStats,
   getWorkloadOverview,
-  addSubtask,
-  updateSubtask,
-  deleteSubtask,
+  // addSubtask,
+  // updateSubtask,
+  // deleteSubtask,
 } = require('../controllers/taskController');
 
 const { protect, authorise } = require('../middleware/authMiddleware');
@@ -51,9 +51,10 @@ router.delete('/:id', protect, authorise('admin', 'manager'), deleteTask);
 router.patch('/:id/status', protect, updateTaskStatus);          // NEW
 
 // ── Subtask management ─────────────────────────────────────────────────────────
-router.post(  '/:id/subtasks',              protect, authorise('admin', 'manager'), addSubtask);    // NEW
-router.patch( '/:id/subtasks/:subtaskId',   protect, authorise('admin', 'manager'), updateSubtask); // NEW
-router.delete('/:id/subtasks/:subtaskId',   protect, authorise('admin', 'manager'), deleteSubtask); // NEW
+// SUBTASKS (disabled for now) — remove the // to bring them back
+// router.post(  '/:id/subtasks',              protect, authorise('admin', 'manager'), addSubtask);    // NEW
+// router.patch( '/:id/subtasks/:subtaskId',   protect, authorise('admin', 'manager'), updateSubtask); // NEW
+// router.delete('/:id/subtasks/:subtaskId',   protect, authorise('admin', 'manager'), deleteSubtask); // NEW
 
 // ── Progress tracking ──────────────────────────────────────────────────────────
 router.patch('/:id/progress', protect, updateProgress);
