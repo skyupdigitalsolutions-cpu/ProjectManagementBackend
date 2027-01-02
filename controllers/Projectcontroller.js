@@ -17,8 +17,8 @@ const Task          = require('../models/tasks');
 const Assignment       = require('../models/assignment');
 const AssignmentMember = require('../models/assignment_member');
 const Client        = require('../models/Client');
-const path          = require('path');
 const { parseProjectDocument }     = require('../services/documentParser');
+const documents                    = require('../services/projectDocuments');
 const eventBus                     = require('../services/eventBus');
 const { generateUnifiedProjectPlan } = require('../services/taskGenerationService');
 const { autoCreateTasksForProject }  = require('../services/taskService');
@@ -28,6 +28,12 @@ const { resolveAssignees, syncAssignees, managedBy, isProjectManager } = require
 const ASSIGNEES = { path: 'assignees', select: 'name email designation role' };
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
+
+// Employees may open only the projects they belong to or have a task in
+const canViewProject = async (projectId, user) =>
+  user.role !== 'employee'
+  || !!(await ProjectMember.exists({ project_id: projectId, user_id: user._id, status: 'active' }))
+  || !!(await Task.exists({ project_id: projectId, assigned_to: user._id }));
 
 const handleError = (res, error, statusCode = 500) => {
   console.error(error);
@@ -129,6 +135,7 @@ const createProject = async (req, res) => {
       end_date,
       client_info:            client_info || {},
       document_path:          documentPath,
+      documents:              req.file ? [{ ...documents.fromUpload(req.file), deliverables: extractedDeliverables }] : [],
       document_text:          documentText,
       extracted_description:  extractedDescription,
       extracted_deliverables: extractedDeliverables,
@@ -241,14 +248,8 @@ const getProjectById = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Project not found' });
     }
 
-    if (req.user.role === 'employee') {
-      const [isMember, hasTask] = await Promise.all([
-        ProjectMember.exists({ project_id: id, user_id: req.user._id, status: 'active' }),
-        Task.exists({ project_id: id, assigned_to: req.user._id }),
-      ]);
-      if (!isMember && !hasTask) {
-        return res.status(403).json({ success: false, message: 'You are not a member of this project' });
-      }
+    if (!(await canViewProject(id, req.user))) {
+      return res.status(403).json({ success: false, message: 'You are not a member of this project' });
     }
 
     const [members, taskStats] = await Promise.all([
@@ -273,6 +274,7 @@ const getProjectById = async (req, res) => {
       success: true,
       data: {
         ...projectObj,
+        documents: documents.publicDocuments(projectObj),
         project_types: safeProjectTypes,
         members,
         task_summary:  taskSummary,
@@ -284,23 +286,64 @@ const getProjectById = async (req, res) => {
   }
 };
 
-// ─── GET DOCUMENT ─────────────────────────────────────────────────────────────
+// ─── REFERENCE DOCUMENTS ──────────────────────────────────────────────────────
 
+/** Loads the project for a document route, or answers with the error and returns null. */
+const loadForDocuments = async (req, res, { manage = false } = {}) => {
+  const { id } = req.params;
+  const fail = (code, message) => { res.status(code).json({ success: false, message }); return null; };
+
+  if (!isValidObjectId(id)) return fail(400, 'Invalid project ID');
+  const project = await Project.findById(id)
+    .select('title document_path documents extracted_deliverables manager_id assignees');
+  if (!project) return fail(404, 'Project not found');
+
+  const allowed = manage
+    ? req.user.role === 'admin' || isProjectManager(project, req.user)
+    : await canViewProject(id, req.user);
+  return allowed ? project : fail(403, 'Not authorised');
+};
+
+// GET /:id/documents
+const getProjectDocuments = async (req, res) => {
+  try {
+    const project = await loadForDocuments(req, res);
+    if (project) res.status(200).json({ success: true, data: documents.publicDocuments(project) });
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
+
+// GET /:id/documents/:docId — one document · GET /:id/document — the first one
 const getProjectDocument = async (req, res) => {
   try {
-    const { id } = req.params;
-    if (!isValidObjectId(id))
-      return res.status(400).json({ success: false, message: 'Invalid project ID' });
+    const project = await loadForDocuments(req, res);
+    if (!project) return;
+    const doc = req.params.docId
+      ? documents.findDocument(project, req.params.docId)
+      : documents.allDocuments(project)[0];
+    if (!doc) return res.status(404).json({ success: false, message: 'No document attached' });
 
-    const project = await Project.findById(id).select('document_path title');
-    if (!project)
-      return res.status(404).json({ success: false, message: 'Project not found' });
-    if (!project.document_path)
-      return res.status(404).json({ success: false, message: 'No document attached' });
+    res.download(doc.path, doc.name, (err) => {
+      if (err && !res.headersSent) res.status(404).json({ success: false, message: 'The file is no longer on the server' });
+    });
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
 
-    const ext      = path.extname(project.document_path);
-    const filename = `${project.title.replace(/[^a-z0-9]/gi, '_')}${ext}`;
-    res.download(project.document_path, filename);
+// DELETE /:id/documents/:docId
+const deleteProjectDocument = async (req, res) => {
+  try {
+    const project = await loadForDocuments(req, res, { manage: true });
+    if (!project) return;
+    const updated = await documents.removeDocument(project, req.params.docId);
+    if (!updated) return res.status(404).json({ success: false, message: 'Document not found' });
+    return res.status(200).json({
+      success: true,
+      message: 'Document deleted',
+      data: { documents: documents.publicDocuments(updated), extracted_deliverables: updated.extracted_deliverables },
+    });
   } catch (error) {
     return handleError(res, error);
   }
@@ -327,6 +370,8 @@ const updateProject = async (req, res) => {
     delete updates._id;
     delete updates.createdAt;
     delete updates.updatedAt;
+    delete updates.documents;       // changed only through the document routes
+    delete updates.document_path;
 
     const previous = project.assignees?.length ? project.assignees : [project.manager_id];
     if (updates.assignees !== undefined) {
@@ -404,11 +449,7 @@ const deleteProject = async (req, res) => {
       AssignmentMember.deleteMany({ assignment_id: { $in: assignmentIds } }),
     ]);
 
-    // Cleanup uploaded document if present
-    if (project.document_path) {
-      const fs = require('fs');
-      try { fs.unlinkSync(project.document_path); } catch (_) { /* ignore */ }
-    }
+    documents.deleteAllFiles(project);
 
     return res.status(200).json({ success: true, message: 'Project and related data deleted' });
   } catch (error) {
@@ -453,62 +494,22 @@ const generateProjectPlan = async (req, res) => {
   }
 };
 
-// ─── UPLOAD / REPLACE PROJECT DOCUMENT ───────────────────────────────────────
+// ─── ADD A PROJECT DOCUMENT ──────────────────────────────────────────────────
+// PATCH /:id/document — one file per request; it is added to the others
 
 const uploadProjectDocument = async (req, res) => {
   try {
-    const { id } = req.params;
-    if (!isValidObjectId(id))
-      return res.status(400).json({ success: false, message: 'Invalid project ID' });
+    const project = await loadForDocuments(req, res, { manage: true });
+    if (!project) return;
+    if (!req.file) return res.status(400).json({ success: false, message: 'No file uploaded' });
 
-    const project = await Project.findById(id).select('document_path title manager_id assignees');
-    if (!project)
-      return res.status(404).json({ success: false, message: 'Project not found' });
-
-    const isAdmin   = req.user.role === 'admin';
-    const isManager = isProjectManager(project, req.user);
-    if (!isAdmin && !isManager)
-      return res.status(403).json({ success: false, message: 'Not authorised' });
-
-    if (!req.file)
-      return res.status(400).json({ success: false, message: 'No file uploaded' });
-
-    if (project.document_path) {
-      const fs = require('fs');
-      try { fs.unlinkSync(project.document_path); } catch (_) { /* ignore missing */ }
-    }
-
-    let documentText          = null;
-    let extractedDescription  = project.description;
-    let extractedDeliverables = [];
-
-    try {
-      const parsed = await parseProjectDocument(req.file.path, project.title);
-      documentText          = parsed.rawText      || null;
-      extractedDescription  = parsed.description  || project.description;
-      extractedDeliverables = parsed.deliverables || [];
-    } catch (parseErr) {
-      console.error('Document parsing failed:', parseErr.message);
-    }
-
-    const updated = await Project.findByIdAndUpdate(
-      id,
-      {
-        $set: {
-          document_path:          req.file.path,
-          document_text:          documentText,
-          extracted_description:  extractedDescription,
-          extracted_deliverables: extractedDeliverables,
-        },
-      },
-      { new: true }
-    );
-
+    const updated = await documents.addDocument(project, req.file);
     return res.status(200).json({
       success: true,
       message: 'Document uploaded successfully',
       data: {
         document_path:          updated.document_path,
+        documents:              documents.publicDocuments(updated),
         extracted_deliverables: updated.extracted_deliverables,
       },
     });
@@ -587,6 +588,8 @@ module.exports = {
   getProjectDocument,
   generateProjectPlan,
   uploadProjectDocument,
+  getProjectDocuments,
+  deleteProjectDocument,
   getClientsForProject,   // NEW
   saveExcelTasksToProject,
 };

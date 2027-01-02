@@ -122,7 +122,14 @@ const ProjectSchema = mongoose.Schema(
     team_members: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
 
     // Document-driven creation
-    document_path:          { type: String, default: null, trim: true },
+    documents: [{
+      name:         { type: String, required: true, trim: true },
+      path:         { type: String, required: true },
+      size:         { type: Number, default: null },
+      deliverables: [{ type: String, trim: true }],
+      uploaded_at:  { type: Date, default: Date.now },
+    }],
+    document_path:          { type: String, default: null, trim: true },   // the first document
     document_text:          { type: String, default: null, trim: true },
     extracted_description:  { type: String, default: null, trim: true },
     extracted_deliverables: [{ type: String, trim: true }],

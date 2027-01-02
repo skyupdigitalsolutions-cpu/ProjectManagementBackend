@@ -22,6 +22,8 @@ const {
   getProjectDocument,
   generateProjectPlan,
   uploadProjectDocument,
+  getProjectDocuments,
+  deleteProjectDocument,
   getClientsForProject,
   saveExcelTasksToProject,
 } = require('../controllers/Projectcontroller');
@@ -61,9 +63,16 @@ router.patch('/:id',  protect, authorise('admin', 'manager'), updateProject);
 router.delete('/:id', protect, authorise('admin'),            deleteProject);
 
 // Document management
+// A wrong file type or a file over 10 MB is the sender's mistake: say so (400)
+const uploadDocument = (req, res, next) =>
+  upload.single('document')(req, res, (err) =>
+    err ? res.status(400).json({ success: false, message: err.code === 'LIMIT_FILE_SIZE' ? 'File must be under 10 MB' : err.message }) : next());
 router.get('/:id/document',   protect, getProjectDocument);
 router.patch('/:id/document', protect, authorise('admin', 'manager'),
-  upload.single('document'), uploadProjectDocument);
+  uploadDocument, uploadProjectDocument);
+router.get('/:id/documents',           protect, getProjectDocuments);
+router.get('/:id/documents/:docId',    protect, getProjectDocument);
+router.delete('/:id/documents/:docId', protect, authorise('admin', 'manager'), deleteProjectDocument);
 
 // Excel task import
 router.post('/:projectId/import', protect, authorise('admin', 'manager'),
