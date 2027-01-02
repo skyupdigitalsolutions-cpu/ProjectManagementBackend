@@ -81,7 +81,7 @@ function toRules(p = {}) {
     halfDayHours: p.half_day_hours ?? 4,
     fullDayHours: p.full_day_hours ?? 8,
     weeklyOffs: Array.isArray(p.weekly_offs) ? p.weekly_offs : [0, 6],
-    holidays: new Set((p.holidays || []).map((h) => istDateKey(h.date))),
+    holidays: new Set((p.holidays || []).filter((h) => !h.is_optional).map((h) => istDateKey(h.date))),
     deviceClockOffsetMinutes: Number(p.device_clock_offset_minutes) || 0,
   };
 }
@@ -118,7 +118,7 @@ const getRules = () => cache || toRules({});
 /** Call after creating/updating the policy or its holidays. */
 const invalidateRules = () => { cachedAt = 0; };
 
-/** Is this IST day a weekly off or a policy holiday? Accepts a "YYYY-MM-DD" key or an instant. */
+/** Is this IST day a weekly off or a fixed holiday? Accepts a "YYYY-MM-DD" key or an instant. */
 function isOffDay(dayOrInstant, rules = getRules()) {
   const key = typeof dayOrInstant === "string" && YMD.test(dayOrInstant) ? dayOrInstant : istDateKey(dayOrInstant);
   const weekday = new Date(`${key}T00:00:00Z`).getUTCDay();

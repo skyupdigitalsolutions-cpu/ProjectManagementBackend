@@ -94,7 +94,7 @@ async function getWorkingDayConfig() {
     if (p) {
       if (Array.isArray(p.weekly_offs) && p.weekly_offs.length) weeklyOffs = new Set(p.weekly_offs);
       if (Array.isArray(p.holidays)) {
-        for (const h of p.holidays) if (h?.date) holidays.add(ymd(new Date(h.date)));
+        for (const h of p.holidays) if (h?.date && !h.is_optional) holidays.add(ymd(new Date(h.date)));
       }
     }
   } catch (_) { /* keep defaults */ }

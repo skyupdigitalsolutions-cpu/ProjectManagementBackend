@@ -59,7 +59,7 @@ async function loadPolicy() {
     halfDay: p.half_day_hours ?? 4,
     fullDay: p.full_day_hours ?? 8,
     weeklyOffs: p.weekly_offs ?? [0, 6],
-    holidays: new Map((p.holidays || []).map((h) => [istYmd(h.date), h.name])),
+    holidays: new Map((p.holidays || []).filter((h) => !h.is_optional).map((h) => [istYmd(h.date), h.name])), // fixed only
     clockOffset: Number(p.device_clock_offset_minutes) || 0,
   };
 }

@@ -11,6 +11,7 @@ const {
   createPolicy,
   updatePolicy,
   addHoliday,
+  updateHoliday,
   removeHoliday,
 } = require('../controllers/policyController');
 const { protect, authorise } = require('../middleware/authMiddleware');
@@ -23,6 +24,7 @@ router.get('/all',               protect, authorise('admin'), getAllPolicies);
 router.post('/',                 protect, authorise('admin'), createPolicy);
 router.patch('/:id',             protect, authorise('admin'), updatePolicy);
 router.post('/holidays',         protect, authorise('admin'), addHoliday);
+router.patch('/holidays/:date',  protect, authorise('admin'), updateHoliday);
 router.delete('/holidays/:date', protect, authorise('admin'), removeHoliday);
 
 module.exports = router;

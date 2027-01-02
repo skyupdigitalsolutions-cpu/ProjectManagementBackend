@@ -15,6 +15,8 @@ const HolidaySchema = new mongoose.Schema(
     date:        { type: Date,    required: true },
     name:        { type: String,  required: true, trim: true },
     description: { type: String,  default: null, trim: true },
+    // false = fixed: a day off for everyone · true = optional: a working day,
+    // unless the employee takes it as leave
     is_optional: { type: Boolean, default: false },
   },
   { _id: true }

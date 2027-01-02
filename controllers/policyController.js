@@ -7,6 +7,7 @@
  *   POST   /api/policy           — create new policy / replace active (admin)
  *   PATCH  /api/policy/:id       — update a policy (admin)
  *   POST   /api/policy/holidays  — add a holiday (admin)
+ *   PATCH  /api/policy/holidays/:date — change its name, description or type (admin)
  *   DELETE /api/policy/holidays/:date — remove a holiday (admin)
  */
 
@@ -141,7 +142,7 @@ const updatePolicy = async (req, res) => {
 // ─────────────────────────────────────────────────────────────────────────────
 //  addHoliday
 //  POST /api/policy/holidays
-//  Body: { date, name, description? }
+//  Body: { date, name, description?, is_optional? }
 //  Adds to the currently active policy
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -184,6 +185,42 @@ const addHoliday = async (req, res) => {
     });
   } catch (err) {
     console.error('[Policy] addHoliday error:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  updateHoliday
+//  PATCH /api/policy/holidays/:date   (YYYY-MM-DD)
+//  Body: any of { name, description, is_optional }
+// ─────────────────────────────────────────────────────────────────────────────
+
+const updateHoliday = async (req, res) => {
+  try {
+    const targetDate = new Date(req.params.date);
+    if (isNaN(targetDate)) {
+      return res.status(400).json({ success: false, message: 'Invalid date format. Use YYYY-MM-DD' });
+    }
+    const policy  = await Policy.findOne({ is_active: true });
+    const holiday = policy?.holidays.find(h => new Date(h.date).toDateString() === targetDate.toDateString());
+    if (!holiday) {
+      return res.status(404).json({ success: false, message: 'No holiday found on this date' });
+    }
+
+    const { name, description, is_optional } = req.body;
+    if (name !== undefined) {
+      if (!String(name).trim()) return res.status(400).json({ success: false, message: 'Holiday name is required' });
+      holiday.name = String(name).trim();
+    }
+    if (description !== undefined) holiday.description = description?.trim() || null;
+    if (is_optional !== undefined) holiday.is_optional = !!is_optional;
+    await policy.save();
+
+    invalidateRules(); // new rules apply to the next punch
+
+    return res.status(200).json({ success: true, message: 'Holiday updated', data: policy });
+  } catch (err) {
+    console.error('[Policy] updateHoliday error:', err);
     return res.status(500).json({ success: false, message: err.message });
   }
 };
@@ -236,5 +273,6 @@ module.exports = {
   createPolicy,
   updatePolicy,
   addHoliday,
+  updateHoliday,
   removeHoliday,
 };
