@@ -44,6 +44,7 @@ const NotificationSchema = mongoose.Schema(
         "daily_report_submitted", // employee submitted their daily report
         // ── NEW: morning reminder of what the employee planned for today ────
         "daily_plan_reminder",    // "good morning — here's your plan for today"
+        "holiday_list",           // the company's holiday list was shared with employees
       ],
       required: true,
     },

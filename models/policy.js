@@ -102,4 +102,7 @@ const PolicySchema = new mongoose.Schema(
 
 PolicySchema.index({ is_active: 1 });
 
+// Open holiday lists refresh themselves when the policy changes
+require('../services/liveUpdates').watchModel(PolicySchema, 'holidays');
+
 module.exports = mongoose.models.Policy || mongoose.model('Policy', PolicySchema);

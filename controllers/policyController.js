@@ -6,12 +6,16 @@
  *   GET    /api/policy/all       — get all policy versions (admin)
  *   POST   /api/policy           — create new policy / replace active (admin)
  *   PATCH  /api/policy/:id       — update a policy (admin)
+ *   GET    /api/policy/holidays  — the holiday list (all authenticated users)
  *   POST   /api/policy/holidays  — add a holiday (admin)
+ *   POST   /api/policy/holidays/notify — tell all employees about a year's list (admin)
  *   PATCH  /api/policy/holidays/:date — change its name, description or type (admin)
  *   DELETE /api/policy/holidays/:date — remove a holiday (admin)
  */
 
 const Policy = require('../models/policy');
+const User = require('../models/users');
+const Notification = require('../models/notification');
 const { invalidateRules } = require('../services/attendanceRules');
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -135,6 +139,71 @@ const updatePolicy = async (req, res) => {
     });
   } catch (err) {
     console.error('[Policy] updatePolicy error:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  getHolidays
+//  GET /api/policy/holidays — every year, earliest first
+// ─────────────────────────────────────────────────────────────────────────────
+
+const getHolidays = async (req, res) => {
+  try {
+    const policy = await Policy.findOne({ is_active: true }).sort({ createdAt: -1 }).select('holidays').lean();
+    const data = (policy?.holidays ?? [])
+      .map(({ date, name, description, is_optional }) => ({ date, name, description, is_optional: !!is_optional }))
+      .sort((a, b) => a.date - b.date);
+    return res.status(200).json({ success: true, data });
+  } catch (err) {
+    console.error('[Policy] getHolidays error:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  notifyHolidays
+//  POST /api/policy/holidays/notify   Body: { year }
+//  One notification to every active employee about that year's list
+// ─────────────────────────────────────────────────────────────────────────────
+
+const notifyHolidays = async (req, res) => {
+  try {
+    const year = Number(req.body.year);
+    if (!Number.isInteger(year)) {
+      return res.status(400).json({ success: false, message: 'year is required' });
+    }
+
+    const policy = await Policy.findOne({ is_active: true }).sort({ createdAt: -1 }).select('holidays').lean();
+    const list   = (policy?.holidays ?? []).filter((h) => new Date(h.date).getUTCFullYear() === year);
+    if (!list.length) {
+      return res.status(400).json({ success: false, message: `No holidays added for ${year} yet` });
+    }
+
+    const employees = await User.find({ role: 'employee', status: { $ne: 'inactive' } }).select('_id').lean();
+    if (!employees.length) {
+      return res.status(400).json({ success: false, message: 'There are no active employees to notify' });
+    }
+
+    const optional = list.filter((h) => h.is_optional).length;
+    const count    = (n, word) => `${n} ${word} holiday${n === 1 ? '' : 's'}`;
+    const parts    = [list.length > optional && count(list.length - optional, 'fixed'), optional && count(optional, 'optional')].filter(Boolean);
+    const base     = {
+      sender_id: req.user._id,
+      type:      'holiday_list',
+      message:   `The ${year} holiday list is available: ${parts.join(' and ')}.`,
+    };
+    const ids = employees.map((u) => u._id);
+
+    await Notification.insertMany([
+      ...ids.map((user_id) => ({ ...base, user_id })),
+      // Copy for the admin's Sent tab
+      { ...base, user_id: req.user._id, is_sent: true, is_read: true, recipient_count: ids.length, recipient_ids: ids },
+    ]);
+
+    return res.status(201).json({ success: true, message: 'Employees notified', data: { recipients: ids.length } });
+  } catch (err) {
+    console.error('[Policy] notifyHolidays error:', err);
     return res.status(500).json({ success: false, message: err.message });
   }
 };
@@ -272,6 +341,8 @@ module.exports = {
   getAllPolicies,
   createPolicy,
   updatePolicy,
+  getHolidays,
+  notifyHolidays,
   addHoliday,
   updateHoliday,
   removeHoliday,
